@@ -4,6 +4,12 @@ All notable changes to Offshoot are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-30
+
+### Changed
+
+- Release builds are signed with a Developer ID and notarized by Apple, so macOS opens them on first launch without "Open Anyway" or removing the quarantine flag.
+
 ## [0.3.1] - 2026-11-30
 
 ### Fixed
@@ -60,7 +66,8 @@ All notable changes to Offshoot are documented here. The format follows [Keep a 
 - Settings window: repository list with drag to reorder, launch at login, fetch interval, menu bar icon style.
 - One automatic retry when another git process holds a ref lock.
 
-[Unreleased]: https://github.com/JakobFelixJulius/offshoot/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/JakobFelixJulius/offshoot/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/JakobFelixJulius/offshoot/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/JakobFelixJulius/offshoot/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/JakobFelixJulius/offshoot/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JakobFelixJulius/offshoot/compare/v0.1.0...v0.2.0
