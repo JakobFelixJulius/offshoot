@@ -34,22 +34,17 @@ enum Command {
     /// Hooks (husky, lfs) and tools like gh live in Homebrew, which a GUI app's PATH lacks.
     static let searchPath = ["/opt/homebrew/bin", "/usr/local/bin"]
 
+    /// How long output is still read after the tool exits. A background process it started, such
+    /// as an ssh connection kept alive by ControlPersist, can hold the output open far longer.
+    static let outputGrace: TimeInterval = 2
+
+    /// A tool that ignores the terminate signal at the timeout is killed this much later.
+    static let killDelay: TimeInterval = 5
+
     static func run(
         _ executable: URL, _ arguments: [String], in directory: URL, environment: [String: String] = [:],
         timeout: TimeInterval = 120
     ) async -> GitResult {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(
-                    returning: runBlocking(executable, arguments, in: directory, environment, timeout))
-            }
-        }
-    }
-
-    private static func runBlocking(
-        _ executable: URL, _ arguments: [String], in directory: URL, _ environment: [String: String],
-        _ timeout: TimeInterval
-    ) -> GitResult {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -59,43 +54,125 @@ enum Command {
         env.merge(environment) { _, new in new }
         env["PATH"] = (searchPath + [env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"]).joined(separator: ":")
         process.environment = env
-
-        let out = Pipe()
-        let err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
         process.standardInput = FileHandle.nullDevice
 
-        do {
-            try process.run()
-        } catch {
-            return GitResult(status: -1, output: "", error: error.localizedDescription)
+        let invocation = Invocation(process, timeout: timeout)
+        return await withCheckedContinuation { continuation in
+            invocation.start { continuation.resume(returning: $0) }
         }
-
-        let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
-
-        // Drain stderr on its own thread so a full pipe can't deadlock stdout.
-        let errBox = DataBox()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global().async {
-            errBox.data = err.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-        let outData = out.fileHandleForReading.readDataToEndOfFile()
-        group.wait()
-        process.waitUntilExit()
-        watchdog.cancel()
-
-        return GitResult(
-            status: process.terminationStatus,
-            output: String(decoding: outData, as: UTF8.self),
-            error: String(decoding: errBox.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        )
     }
 }
 
-private final class DataBox: @unchecked Sendable {
-    var data = Data()
+/// One run of a tool. No thread waits for it: output arrives through readability handlers and the
+/// exit through the termination handler. Blocking a thread per command exhausted the thread pool
+/// when many repositories refreshed at once, and every command then waited forever.
+private final class Invocation: @unchecked Sendable {
+    private enum Stream { case output, error }
+
+    private let process: Process
+    private let timeout: TimeInterval
+    private let out = Pipe()
+    private let err = Pipe()
+
+    private let lock = NSLock()
+    // Guarded by `lock`.
+    private var output = Data()
+    private var error = Data()
+    private var openStreams = 2
+    private var exitStatus: Int32?
+    private var timedOut = false
+    private var completion: (@Sendable (GitResult) -> Void)?
+    /// Keeps this invocation alive until it reports its result.
+    private var keepAlive: Invocation?
+
+    init(_ process: Process, timeout: TimeInterval) {
+        self.process = process
+        self.timeout = timeout
+        process.standardOutput = out
+        process.standardError = err
+    }
+
+    func start(_ completion: @escaping @Sendable (GitResult) -> Void) {
+        lock.withLock {
+            self.completion = completion
+            keepAlive = self
+        }
+        process.terminationHandler = { [weak self] process in self?.exited(process.terminationStatus) }
+        do {
+            try process.run()
+        } catch {
+            finish(failure: error.localizedDescription)
+            return
+        }
+        read(out.fileHandleForReading, into: .output)
+        read(err.fileHandleForReading, into: .error)
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.expire() }
+    }
+
+    private func read(_ handle: FileHandle, into stream: Stream) {
+        handle.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard let self else { return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                let done = lock.withLock {
+                    openStreams -= 1
+                    return openStreams == 0 && exitStatus != nil
+                }
+                if done { finish() }
+            } else {
+                lock.withLock {
+                    switch stream {
+                    case .output: output.append(data)
+                    case .error: error.append(data)
+                    }
+                }
+            }
+        }
+    }
+
+    private func exited(_ status: Int32) {
+        let done = lock.withLock {
+            exitStatus = status
+            return openStreams == 0
+        }
+        if done {
+            finish()
+        } else {
+            DispatchQueue.global().asyncAfter(deadline: .now() + Command.outputGrace) { [weak self] in
+                self?.finish()
+            }
+        }
+    }
+
+    private func expire() {
+        guard process.isRunning else { return }
+        lock.withLock { timedOut = true }
+        process.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + Command.killDelay) { [weak self] in
+            guard let self, lock.withLock({ exitStatus == nil }), process.isRunning else { return }
+            kill(process.processIdentifier, SIGKILL)
+        }
+    }
+
+    /// Reports the result once; later calls do nothing.
+    private func finish(failure: String? = nil) {
+        let report: (@Sendable (GitResult) -> Void, GitResult)? = lock.withLock {
+            guard let completion else { return nil }
+            self.completion = nil
+            keepAlive = nil
+            let status = failure == nil ? exitStatus ?? -1 : -1
+            let message =
+                failure
+                ?? (timedOut && status != 0
+                    ? "Timed out after \(Int(timeout)) seconds"
+                    : String(decoding: error, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            let result = GitResult(status: status, output: String(decoding: output, as: UTF8.self), error: message)
+            return (completion, result)
+        }
+        guard let (completion, result) = report else { return }
+        out.fileHandleForReading.readabilityHandler = nil
+        err.fileHandleForReading.readabilityHandler = nil
+        completion(result)
+    }
 }
