@@ -6,6 +6,9 @@ All notable changes to Offshoot are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Repositories no longer get stuck on "Fetching…". With many repositories, overlapping refreshes started more git commands than the system's thread pool allows, and every command then waited forever. Commands no longer hold a thread while running.
+- A command whose background child process (such as an ssh connection kept alive by ControlPersist) holds its output open no longer hangs; its output is read for 2 more seconds after it exits.
+- A command that ignores the terminate signal at its timeout is killed 5 seconds later, and a timeout shows as "Timed out after N seconds" instead of an exit status.
 - The GitHub CLI setting's description matches the actual rule: a pull request must contain every commit of the local branch.
 
 ## [0.3.0] - 2026-11-13
