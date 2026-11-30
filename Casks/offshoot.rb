@@ -1,6 +1,6 @@
 cask "offshoot" do
-  version "0.3.1"
-  sha256 "f86762a786f407d4c84d380a6afd2540c9b52fb7366469203d2d116dc1c278d6"
+  version "0.3.2"
+  sha256 "0d4361c04dd90fce0b30cbdfaabbe40080314224b300584e15cf4b63acd8acb2"
 
   url "https://github.com/JakobFelixJulius/offshoot/releases/download/v#{version}/Offshoot-#{version}.zip"
   name "Offshoot"
