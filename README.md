@@ -101,7 +101,7 @@ Turn on **Check pull requests with GitHub CLI** in Settings → General to use r
 
 ## Install
 
-Requires macOS 14 Sonoma or later, on Apple silicon or Intel.
+Requires macOS 14 Sonoma or later, on Apple silicon or Intel. Release builds are signed with a Developer ID and notarized by Apple.
 
 ### Homebrew
 
@@ -116,19 +116,6 @@ Homebrew asks you to trust third-party taps once; `brew trust` does that for thi
 ### Download
 
 Download `Offshoot-<version>.zip` from the [latest release](https://github.com/JakobFelixJulius/offshoot/releases/latest), unzip it and move `Offshoot.app` to `/Applications`.
-
-### First launch
-
-Release builds are not notarized by Apple yet, so macOS blocks the first launch. Open it once like this:
-
-1. Open Offshoot. macOS says it cannot verify the developer; click **Done**.
-2. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Offshoot.
-
-Alternatively, remove the quarantine flag in Terminal:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/Offshoot.app
-```
 
 ### Build from source
 

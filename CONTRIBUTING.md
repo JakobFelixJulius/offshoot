@@ -71,7 +71,7 @@ You can also open `Package.swift` in Xcode.
 
 ### Signing and notarization
 
-Releases are ad-hoc signed until a Developer ID is configured. To notarize, add these repository secrets; the release workflow picks them up automatically:
+Releases are signed with a Developer ID and notarized. The release workflow reads these repository secrets; without them it signs ad hoc and says in the release notes that the build is not notarized:
 
 | Secret | Value |
 | --- | --- |
@@ -82,4 +82,4 @@ Releases are ad-hoc signed until a Developer ID is configured. To notarize, add 
 | `NOTARY_TEAM_ID` | Team ID |
 | `NOTARY_PASSWORD` | App-specific password for that Apple ID |
 
-Once releases are notarized, drop the "First launch" section from the README.
+The Developer ID certificate expires on 30 December 2027. Before then, create a new one and update `DEVELOPER_ID_CERT_P12` and `DEVELOPER_ID_CERT_PASSWORD`.
